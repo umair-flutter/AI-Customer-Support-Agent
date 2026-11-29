@@ -1,0 +1,31 @@
+# Production on a VPS: FastAPI behind Caddy (automatic HTTPS). Database = Supabase.
+#   1. Point an A record (e.g. api.yourdomain.com) at the VPS.
+#   2. Set API_DOMAIN and DATABASE_URL (Supabase) in .env.
+#   3. docker compose -f docker-compose.prod.yml up -d --build
+services:
+  api:
+    build: ./backend
+    env_file: .env
+    environment:
+      ENVIRONMENT: production
+      DEV_AUTH_BYPASS_EMAIL: ""
+    volumes:
+      - uploads:/data/uploads
+    restart: unless-stopped
+    expose: ["8000"]
+
+  caddy:
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443"]
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+    command: >
+      sh -c 'printf "%s {\n  encode gzip\n  reverse_proxy api:8000 {\n    flush_interval -1\n  }\n}\n" "$$API_DOMAIN" > /etc/caddy/Caddyfile && caddy run --config /etc/caddy/Caddyfile'
+    volumes:
+      - caddy_data:/data
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  uploads:
+  caddy_data:
