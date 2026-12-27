@@ -36,7 +36,7 @@ export default function Settings() {
   async function save() {
     setSaving(true);
     try {
-      const { id, public_key, created_at, my_role, plan, monthly_message_limit, ...body } = c!;
+      const { id, public_key, created_at, my_role, plan, monthly_message_limit, status, internal_notes, last_report_at, ...body } = c!;
       const next = await api<Client>("/admin/client", { method: "PATCH", json: body });
       setC(next);
       toast.ok("Settings saved");
@@ -52,6 +52,17 @@ export default function Settings() {
       await save();
       await api("/admin/client/test-alert", { method: "POST" });
       toast.ok("Test alert sent — check Slack / email.");
+    } catch (e) {
+      toast.err(e);
+    }
+  }
+
+  async function sendReport() {
+    try {
+      await save();
+      const r = await api<{ sent: boolean; smtp_configured: boolean }>("/admin/reports/weekly/preview", { method: "POST" });
+      if (!r.smtp_configured) toast.err(new Error("Email isn't set up on the server (SMTP_HOST)"));
+      else toast.ok(r.sent ? "Report sent — check your inbox" : "No conversations in the last 7 days, so there's nothing to report yet");
     } catch (e) {
       toast.err(e);
     }
@@ -184,6 +195,16 @@ export default function Settings() {
               )}
             </div>
             <button type="button" className="btn-secondary" onClick={testAlert}>Save & send a test alert</button>
+
+            <h3 className="pt-4 font-semibold">📈 Weekly report & usage notices</h3>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={c.weekly_report ?? true} onChange={(e) => set("weekly_report", e.target.checked)} />
+              Email a weekly summary: chats, % solved by AI, leads and the questions the bot couldn't answer
+            </label>
+            <Field label="Send reports and usage notices to" hint="Leave empty to send to the workspace owner and admins. You're also emailed at 80% and 100% of your monthly AI messages.">
+              <input className="input" type="email" value={c.billing_email || ""} onChange={(e) => set("billing_email", e.target.value || null)} placeholder="owner@yourstore.com" />
+            </Field>
+            <button type="button" className="btn-secondary" onClick={sendReport}>Save & email this week's report now</button>
           </>
         )}
 
@@ -208,6 +229,9 @@ export default function Settings() {
               <input type="checkbox" checked={c.redact_pii} onChange={(e) => set("redact_pii", e.target.checked)} />
               Redact card numbers, IBANs and SSNs before storing messages or sending them to the AI
             </label>
+            <Field label="Privacy policy link" hint="Shown in the chat window (“By chatting you agree to our privacy policy”). Required in the EU/UK under GDPR.">
+              <input className="input" type="url" value={c.privacy_policy_url || ""} onChange={(e) => set("privacy_policy_url", e.target.value || null)} placeholder="https://yourstore.com/privacy" />
+            </Field>
             <Field label="Delete conversations after (days)" hint="Data retention for GDPR. Runs automatically.">
               <input className="input w-40" type="number" min={7} max={3650} value={c.retention_days} onChange={(e) => set("retention_days", +e.target.value)} />
             </Field>

@@ -10,13 +10,28 @@ from . import db
 from .auth import AdminCtx, admin_ctx
 from .config import get_settings
 from .jobs import maintenance_loop
-from .routers import admin, widget
+from .migrate import run_migrations
+from .routers import admin, platform, widget
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger(__name__)
+
+if get_settings().sentry_dsn:
+    import sentry_sdk
+
+    sentry_sdk.init(dsn=get_settings().sentry_dsn, environment=get_settings().environment,
+                    traces_sample_rate=0.0, send_default_pii=False)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    s = get_settings()
+    if s.environment == "production" and s.dev_auth_bypass_email:
+        log.warning("DEV_AUTH_BYPASS_EMAIL is set but ignored because ENVIRONMENT=production")
+    if s.run_migrations:
+        applied = await run_migrations(s.database_url)
+        if applied:
+            log.info("Applied migrations: %s", ", ".join(applied))
     await db.connect()
     task = asyncio.create_task(maintenance_loop())
     yield
@@ -49,6 +64,7 @@ async def security_headers(request: Request, call_next):
 
 app.include_router(widget.router)
 app.include_router(admin.router)
+app.include_router(platform.router)
 
 
 # Spec alias: POST /ingest (same as /admin/documents/upload)

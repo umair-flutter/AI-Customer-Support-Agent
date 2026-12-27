@@ -98,7 +98,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </select>
           </div>
           <nav className="space-y-0.5 px-3">
-            {NAV.map((n) => {
+            {[...NAV, ...(me.is_platform_admin ? [{ href: "/platform", label: "All clients (agency)", icon: "🏢" }] : [])].map((n: { href: string; label: string; icon: string; badge?: boolean }) => {
               const active = n.href === "/" ? path === "/" : path.startsWith(n.href);
               return (
                 <Link

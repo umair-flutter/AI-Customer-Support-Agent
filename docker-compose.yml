@@ -26,6 +26,7 @@ services:
     ports: ["8000:8000"]
     volumes:
       - uploads:/data/uploads
+      - ./supabase/migrations:/app/migrations:ro
     depends_on:
       db:
         condition: service_healthy

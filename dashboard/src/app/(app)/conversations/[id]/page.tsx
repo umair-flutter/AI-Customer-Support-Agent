@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { SavedReplies } from "@/components/SavedReplies";
 import { StatusBadge, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { md } from "@/lib/markdown";
@@ -152,6 +153,12 @@ export default function ConversationPage() {
           {!humanMode && conv.status !== "resolved" && (
             <p className="mb-2 text-xs text-gray-500">The AI is handling this chat. Sending a message takes over the conversation.</p>
           )}
+          <SavedReplies
+            current={reply}
+            customerName={conv.customer_name}
+            onInsert={(t) => setReply((cur) => (cur.trim() ? `${cur.trimEnd()}\n${t}` : t))}
+            onError={toast.err}
+          />
           <div className="flex gap-2">
             <textarea
               className="input min-h-[44px] flex-1"

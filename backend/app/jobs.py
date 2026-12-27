@@ -6,6 +6,7 @@ import logging
 
 from . import db
 from .ingest.pipeline import process_document
+from .reports import run_weekly_reports
 
 log = logging.getLogger(__name__)
 
@@ -13,7 +14,7 @@ log = logging.getLogger(__name__)
 async def run_retention() -> int:
     r = await db.pool().execute(
         """delete from conversations c using clients cl
-           where c.client_id = cl.id and c.last_message_at < now() - make_interval(days => cl.retention_days)"""
+           where c.client_id = cl.id and cl.retention_days > 0 and c.last_message_at < now() - make_interval(days => cl.retention_days)"""
     )
     return int(r.split()[-1])
 
@@ -36,6 +37,9 @@ async def maintenance_loop() -> None:
             if n:
                 log.info("Retention: deleted %s old conversations", n)
             await resync_websites()
+            sent = await run_weekly_reports()
+            if sent:
+                log.info("Weekly reports: sent %s", sent)
         except Exception:  # noqa: BLE001
             log.exception("Maintenance loop failed")
         await asyncio.sleep(6 * 3600)

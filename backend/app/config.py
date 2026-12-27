@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     llm_provider: str = "openai"           # openai | anthropic
     openai_api_key: str = ""
     openai_chat_model: str = "gpt-4.1-mini"
+    # Optional: any OpenAI-compatible API, e.g. Google Gemini's free tier
+    # https://generativelanguage.googleapis.com/v1beta/openai/  (empty = api.openai.com)
+    openai_base_url: str = ""
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5-5"
     embedding_model: str = "text-embedding-3-small"
@@ -52,6 +55,12 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = "Support Bot <bot@example.com>"
     smtp_starttls: bool = True
+
+    # Agency / operations
+    agency_name: str = "Support AI"        # shown in report + quota emails
+    agency_contact_email: str = ""         # where clients reply about plans/billing; also cc'd on quota alerts
+    sentry_dsn: str = ""                   # optional: error monitoring (https://sentry.io, free tier)
+    run_migrations: bool = True            # apply supabase/migrations/*.sql on startup
 
     @property
     def platform_admins(self) -> set[str]:

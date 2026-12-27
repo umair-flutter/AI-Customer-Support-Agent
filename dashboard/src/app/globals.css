@@ -19,3 +19,9 @@ body { @apply bg-gray-50 text-gray-900 antialiased; }
   .prose-chat ol { @apply list-decimal pl-5; }
   .prose-chat a { @apply text-brand-600 underline; }
 }
+
+@layer components {
+  .legal h2 { @apply pt-2 text-lg font-semibold text-gray-900; }
+  .legal ul { @apply list-disc space-y-1 pl-5; }
+  .legal a { @apply text-brand-600 underline; }
+}

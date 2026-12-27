@@ -94,3 +94,16 @@ async def test_ssrf_guard_blocks_private():
     for url in ["http://127.0.0.1/admin", "http://169.254.169.254/latest/meta-data", "file:///etc/passwd", "http://10.0.0.5"]:
         with pytest.raises(HTTPException):
             await assert_public_url(url)
+
+
+def test_fit_dims_truncates_pads_and_normalises():
+    import numpy as np
+
+    from app.llm import _fit_dims
+
+    big = _fit_dims(np.arange(1, 3073, dtype=np.float32), 1536)
+    assert big.shape == (1536,) and abs(float(np.linalg.norm(big)) - 1) < 1e-5
+    same = np.ones(1536, dtype=np.float32)
+    assert _fit_dims(same, 1536) is same          # OpenAI vectors pass through untouched
+    small = _fit_dims(np.ones(768, dtype=np.float32), 1536)
+    assert small.shape == (1536,) and float(small[-1]) == 0.0

@@ -374,7 +374,13 @@ export function App({ clientId, apiUrl, openOnLoad }: { clientId: string; apiUrl
               </div>
               <div class="meta">
                 {!humanMode ? <button class="link" onClick={requestHuman}>🙋 {t.human}</button> : <span />}
-                {cfg.show_branding && <span class="brand">{t.powered}</span>}
+                <span class="brand">
+                  {cfg.privacy_policy_url && (
+                    <a href={cfg.privacy_policy_url} target="_blank" rel="noopener noreferrer">{t.privacy}</a>
+                  )}
+                  {cfg.privacy_policy_url && cfg.show_branding && " · "}
+                  {cfg.show_branding && t.powered}
+                </span>
               </div>
             </footer>
           )}

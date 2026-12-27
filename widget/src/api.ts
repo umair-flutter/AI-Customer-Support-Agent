@@ -20,6 +20,7 @@ export type Config = {
   show_branding: boolean;
   lead_capture_mode: "off" | "before_chat" | "on_handoff";
   default_language: string;
+  privacy_policy_url?: string | null;
   online: boolean;
 };
 

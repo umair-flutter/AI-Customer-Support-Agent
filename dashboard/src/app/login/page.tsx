@@ -69,6 +69,9 @@ export default function Login() {
             {mode === "signup" ? "Have an account? Sign in" : "Create account"}
           </button>
         </div>
+        <p className="border-t border-gray-100 pt-3 text-center text-xs text-gray-400">
+          <a href="/privacy" className="hover:underline">Privacy</a> · <a href="/terms" className="hover:underline">Terms</a>
+        </p>
       </form>
     </div>
   );

@@ -11,6 +11,7 @@ services:
       DEV_AUTH_BYPASS_EMAIL: ""
     volumes:
       - uploads:/data/uploads
+      - ./supabase/migrations:/app/migrations:ro
     restart: unless-stopped
     expose: ["8000"]
 

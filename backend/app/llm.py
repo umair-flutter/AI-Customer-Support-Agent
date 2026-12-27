@@ -21,7 +21,12 @@ def openai_client() -> AsyncOpenAI:
         s = get_settings()
         if not s.openai_api_key:
             raise RuntimeError("OPENAI_API_KEY is not set (needed for embeddings and the OpenAI chat model)")
-        _openai = AsyncOpenAI(api_key=s.openai_api_key, timeout=s.llm_timeout_seconds, max_retries=3)
+        _openai = AsyncOpenAI(
+            api_key=s.openai_api_key,
+            base_url=s.openai_base_url or None,
+            timeout=s.llm_timeout_seconds,
+            max_retries=3,
+        )
     return _openai
 
 
@@ -50,6 +55,20 @@ class Usage:
 # ───────────────────────── Embeddings ─────────────────────────
 
 
+def _fit_dims(v: np.ndarray, dims: int) -> np.ndarray:
+    """Make a vector match the DB column size (vector(1536)).
+
+    OpenAI's text-embedding-3-small is already 1536 and passes through untouched. Larger
+    Matryoshka-trained models (e.g. Gemini's gemini-embedding-001, 3072) keep their meaning
+    when truncated and re-normalised; smaller ones are zero-padded (cosine is unchanged).
+    """
+    if v.shape[0] == dims:
+        return v
+    v = v[:dims] if v.shape[0] > dims else np.pad(v, (0, dims - v.shape[0]))
+    n = float(np.linalg.norm(v))
+    return v / n if n else v
+
+
 async def embed(texts: list[str]) -> tuple[list[np.ndarray], int]:
     """Embed texts in batches. Returns (vectors, total_tokens)."""
     s = get_settings()
@@ -58,7 +77,7 @@ async def embed(texts: list[str]) -> tuple[list[np.ndarray], int]:
     for i in range(0, len(texts), 96):
         batch = [t.replace("\n", " ")[:24000] for t in texts[i : i + 96]]
         r = await openai_client().embeddings.create(model=s.embedding_model, input=batch)
-        vectors.extend(np.array(d.embedding, dtype=np.float32) for d in r.data)
+        vectors.extend(_fit_dims(np.array(d.embedding, dtype=np.float32), s.embedding_dims) for d in r.data)
         total += r.usage.total_tokens if r.usage else 0
     return vectors, total
 

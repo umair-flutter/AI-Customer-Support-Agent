@@ -18,6 +18,7 @@ from ..business_hours import is_open
 from ..config import get_settings
 from ..notify import send_handoff_alert, send_lead_webhook
 from ..security import limiter, looks_like_injection, origin_allowed, redact_pii
+from ..reports import maybe_quota_alert
 from ..usage import add_usage, messages_this_month
 
 log = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ _bg: set[asyncio.Task] = set()
 
 PUBLIC_CLIENT_FIELDS = (
     "name", "bot_name", "brand_color", "logo_url", "welcome_message", "suggested_questions",
-    "widget_position", "show_branding", "lead_capture_mode", "default_language",
+    "widget_position", "show_branding", "lead_capture_mode", "default_language", "privacy_policy_url",
 )
 
 
@@ -45,6 +46,8 @@ async def _client_for_widget(public_key: str, request: Request) -> dict:
     c = db.row(await db.pool().fetchrow("select * from clients where public_key=$1", public_key))
     if c is None:
         raise HTTPException(404, "Unknown client")
+    if c.get("status") == "suspended":
+        raise HTTPException(403, "This chat is currently unavailable")
     origin = request.headers.get("origin")
     # The dashboard's own "Test your bot" playground is always allowed.
     if origin not in get_settings().dashboard_origins and not origin_allowed(origin, c["allowed_domains"]):
@@ -259,6 +262,7 @@ async def chat(body: ChatIn, request: Request):
                 yield _sse("token", {"t": buffer})
 
             await add_usage(client["id"], messages=1, tokens_in=usage.tokens_in, tokens_out=usage.tokens_out, embed_tokens=qtok)
+            _spawn(maybe_quota_alert(client["id"]))
 
             if sentinel or (not good and not order_ctx and confidence < threshold and len(full) > 220):
                 reason = "customer asked for a human" if sentinel == rag.HUMAN else "bot could not answer"

@@ -47,6 +47,15 @@ def _mask(c: dict) -> dict:
 
 @router.get("/me")
 async def me(user: User = Depends(current_user)):
+    if user.is_platform_admin:  # agency: platform admins can open every client workspace
+        ms = db.rows(await db.pool().fetch(
+            """select c.id, c.name, c.public_key, coalesce(m.role, 'owner') as role
+               from clients c left join client_members m on m.client_id = c.id
+                 and (m.user_id::text = $1 or lower(m.email) = $2)
+               order by c.created_at""",
+            user.id, user.email,
+        ))
+        return {"email": user.email, "is_platform_admin": True, "workspaces": ms}
     ms = db.rows(await db.pool().fetch(
         """select c.id, c.name, c.public_key, m.role from client_members m join clients c on c.id = m.client_id
            where m.user_id::text = $1 or lower(m.email) = $2 order by m.created_at""",
@@ -79,6 +88,8 @@ async def create_client(body: NewClient, user: User = Depends(current_user)):
 @router.get("/client")
 async def get_client(ctx: AdminCtx = Depends(admin_ctx)):
     c = db.row(await db.pool().fetchrow("select * from clients where id=$1", ctx.client_id))
+    if not ctx.user.is_platform_admin:
+        c.pop("internal_notes", None)
     return {**_mask(c), "my_role": ctx.role}
 
 
@@ -105,6 +116,9 @@ class ClientUpdate(BaseModel):
     shopify_access_token: str | None = None
     redact_pii: bool | None = None
     retention_days: int | None = Field(default=None, ge=7, le=3650)
+    privacy_policy_url: HttpUrl | None = None
+    weekly_report: bool | None = None
+    billing_email: EmailStr | None = None
 
 
 @router.patch("/client")
@@ -121,6 +135,9 @@ async def update_client(body: ClientUpdate, ctx: AdminCtx = Depends(admin_ctx)):
         data["handoff_emails"] = [str(e) for e in data["handoff_emails"] or []]
     if "suggested_questions" in data:
         data["suggested_questions"] = [q.strip()[:120] for q in data["suggested_questions"] or [] if q.strip()][:6]
+    for k in ("privacy_policy_url", "billing_email"):
+        if data.get(k) is not None:
+            data[k] = str(data[k])
     if "allowed_domains" in data:
         data["allowed_domains"] = [d.strip().lower() for d in data["allowed_domains"] or [] if d.strip()]
     if not data:
@@ -170,27 +187,32 @@ class MemberIn(BaseModel):
     role: Literal["admin", "agent"] = "agent"
 
 
+async def send_invite(email: str) -> bool:
+    """Send a Supabase invite email (needs SUPABASE_SERVICE_ROLE_KEY). Returns True if sent."""
+    s = get_settings()
+    if not (s.supabase_url and s.supabase_service_role_key):
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.post(
+                f"{s.supabase_url.rstrip('/')}/auth/v1/invite",
+                headers={"apikey": s.supabase_service_role_key, "Authorization": f"Bearer {s.supabase_service_role_key}"},
+                json={"email": email, "redirect_to": f"{s.dashboard_url}/login"},
+            )
+            return r.status_code < 300
+    except httpx.HTTPError:
+        return False
+
+
 @router.post("/members")
 async def add_member(body: MemberIn, ctx: AdminCtx = Depends(admin_ctx)):
     ctx.require("owner", "admin")
-    s = get_settings()
     email = str(body.email).lower()
     await db.pool().execute(
         "insert into client_members (client_id, email, role) values ($1,$2,$3) on conflict (client_id, email) do update set role=excluded.role",
         ctx.client_id, email, body.role,
     )
-    invited = False
-    if s.supabase_url and s.supabase_service_role_key:
-        try:
-            async with httpx.AsyncClient(timeout=10) as c:
-                r = await c.post(
-                    f"{s.supabase_url.rstrip('/')}/auth/v1/invite",
-                    headers={"apikey": s.supabase_service_role_key, "Authorization": f"Bearer {s.supabase_service_role_key}"},
-                    json={"email": email, "redirect_to": f"{s.dashboard_url}/login"},
-                )
-                invited = r.status_code < 300
-        except httpx.HTTPError:
-            pass
+    invited = await send_invite(email)
     await audit(ctx, "member.add", {"email": email, "role": body.role})
     return {"ok": True, "invite_email_sent": invited}
 
@@ -668,3 +690,62 @@ async def analytics(ctx: AdminCtx = Depends(admin_ctx), days: int = 30):
         "top_questions": top,
         "usage_this_month": month,
     }
+
+
+# ───────────────────────── Saved replies (agent canned responses) ─────────────────────────
+
+
+class SavedReplyIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=80)
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+@router.get("/saved-replies")
+async def list_saved_replies(ctx: AdminCtx = Depends(admin_ctx)):
+    return db.rows(await db.pool().fetch(
+        "select id, title, content, created_by, created_at from saved_replies where client_id=$1 order by title",
+        ctx.client_id,
+    ))
+
+
+@router.post("/saved-replies")
+async def create_saved_reply(body: SavedReplyIn, ctx: AdminCtx = Depends(admin_ctx)):
+    n = await db.pool().fetchval("select count(*) from saved_replies where client_id=$1", ctx.client_id)
+    if n >= 200:
+        raise HTTPException(400, "Saved reply limit reached (200)")
+    return db.row(await db.pool().fetchrow(
+        """insert into saved_replies (client_id, title, content, created_by) values ($1,$2,$3,$4)
+           returning id, title, content, created_by, created_at""",
+        ctx.client_id, body.title.strip(), body.content.strip(), ctx.user.email,
+    ))
+
+
+@router.patch("/saved-replies/{reply_id}")
+async def update_saved_reply(reply_id: UUID, body: SavedReplyIn, ctx: AdminCtx = Depends(admin_ctx)):
+    r = db.row(await db.pool().fetchrow(
+        """update saved_replies set title=$3, content=$4 where id=$1 and client_id=$2
+           returning id, title, content, created_by, created_at""",
+        reply_id, ctx.client_id, body.title.strip(), body.content.strip(),
+    ))
+    if r is None:
+        raise HTTPException(404, "Saved reply not found")
+    return r
+
+
+@router.delete("/saved-replies/{reply_id}")
+async def delete_saved_reply(reply_id: UUID, ctx: AdminCtx = Depends(admin_ctx)):
+    r = await db.pool().execute("delete from saved_replies where id=$1 and client_id=$2", reply_id, ctx.client_id)
+    if r.endswith(" 0"):
+        raise HTTPException(404, "Saved reply not found")
+    return {"ok": True}
+
+
+@router.post("/reports/weekly/preview")
+async def send_weekly_report_now(ctx: AdminCtx = Depends(admin_ctx)):
+    """Send this week's report right now (to check it looks right)."""
+    ctx.require("owner", "admin")
+    from ..reports import send_weekly_report, weekly_stats
+
+    c = db.row(await db.pool().fetchrow("select * from clients where id=$1", ctx.client_id))
+    sent = await send_weekly_report(c) if get_settings().smtp_host else False
+    return {"sent": sent, "smtp_configured": bool(get_settings().smtp_host), "stats": await weekly_stats(ctx.client_id)}

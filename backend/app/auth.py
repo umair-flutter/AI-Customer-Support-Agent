@@ -101,6 +101,10 @@ async def admin_ctx(
         params.append(x_client_id)
     q += " order by created_at limit 1"
     m = await db.pool().fetchrow(q, *params)
+    if m is None and user.is_platform_admin and x_client_id:
+        # Agency mode: platform admins manage every client workspace with owner rights.
+        if await db.pool().fetchval("select 1 from clients where id=$1::uuid", x_client_id):
+            return AdminCtx(user=user, client_id=UUID(x_client_id), role="owner")
     if m is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "You are not a member of this workspace")
     if user.id and m["user_id"] is None:
